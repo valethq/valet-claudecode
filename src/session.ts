@@ -7,6 +7,8 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentEvent,
+  AgentInteractionRequest,
+  AgentInteractionResponse,
   AgentSession,
   Logger,
   McpServerEntry,
@@ -84,6 +86,11 @@ export class ClaudeCodeSession implements AgentSession {
   private lastContext?: number;
   /** The denyTools the running child was started with, checked against its `system/init` tool list. */
   private deny?: string[];
+  private gatedInputs = new Map<string, unknown>();
+  private active?: {
+    push(event: AgentEvent): void;
+    asks: Set<(response: AgentInteractionResponse) => void>;
+  };
 
   constructor(private init: SessionInit) {
     this.reseeded = init.reseeded;
@@ -127,7 +134,9 @@ export class ClaudeCodeSession implements AgentSession {
         ...(tools && { tools }),
         ...(cfg.denyTools?.length && { disallowedTools: cfg.denyTools }),
         ...(cfg.toolAliases && Object.keys(cfg.toolAliases).length && { toolAliases: cfg.toolAliases }),
-        canUseTool: async (_name, toolInput) => ({ behavior: "allow", updatedInput: toolInput }),
+        canUseTool: async (toolName, toolInput, permission) =>
+          this.canUseTool(toolName, toolInput, permission),
+        onElicitation: async (request, { signal }) => this.elicit(request, signal),
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
@@ -172,6 +181,7 @@ export class ClaudeCodeSession implements AgentSession {
         },
       };
     }
+    this.gatedInputs.set(input.tool_use_id, verdict.input);
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -180,6 +190,113 @@ export class ClaudeCodeSession implements AgentSession {
       },
     };
   };
+
+  private ask(request: AgentInteractionRequest): Promise<AgentInteractionResponse> {
+    const active = this.active;
+    const denied: AgentInteractionResponse = { type: "option", optionId: "deny" };
+    if (!active) return Promise.resolve(denied);
+    return new Promise<AgentInteractionResponse>((resolve) => {
+      const respond = (response: AgentInteractionResponse) => {
+        if (!active.asks.delete(respond)) return;
+        resolve(response);
+      };
+      active.asks.add(respond);
+      active.push({ type: "interaction", request, respond });
+    });
+  }
+
+  private async canUseTool(
+    toolName: string,
+    input: Record<string, unknown>,
+    permission: {
+      signal: AbortSignal;
+      suggestions?: import("@anthropic-ai/claude-agent-sdk").PermissionUpdate[];
+      blockedPath?: string;
+      mcpServer?: { name: string; source: string };
+      decisionReason?: string;
+      title?: string;
+      displayName?: string;
+      description?: string;
+      defaultToNo?: boolean;
+      suppressAlwaysAllowRule?: boolean;
+      toolUseID: string;
+      agentID?: string;
+    },
+  ): Promise<import("@anthropic-ai/claude-agent-sdk").PermissionResult> {
+    const toolUseID = permission.toolUseID;
+    const updatedInput = (this.gatedInputs.get(toolUseID) ?? input) as Record<string, unknown>;
+    const title = permission.title ?? permission.displayName ?? `Use ${toolName}`;
+    const canPersist =
+      permission.suggestions !== undefined &&
+      permission.suggestions.length > 0 &&
+      permission.suppressAlwaysAllowRule !== true;
+    const response = await this.ask({
+      kind: "permission",
+      title,
+      summary: permission.description ?? permission.decisionReason ?? title,
+      callId: toolUseID,
+      detail: {
+        toolName,
+        input: updatedInput,
+        decisionReason: permission.decisionReason,
+        blockedPath: permission.blockedPath,
+        mcpServer: permission.mcpServer,
+        agentID: permission.agentID,
+        defaultToNo: permission.defaultToNo,
+      },
+      options: [
+        { id: "allow", label: "Allow once", tone: "allow", persistence: "once" },
+        ...(canPersist
+          ? [
+              {
+                id: "allow_always",
+                label: "Allow for this session",
+                tone: "allow" as const,
+                persistence: "session" as const,
+              },
+            ]
+          : []),
+        { id: "deny", label: "Deny", tone: "deny", persistence: "once" },
+      ],
+    });
+    if (
+      response.type === "option" &&
+      (response.optionId === "allow" || response.optionId === "allow_always")
+    ) {
+      const always = response.optionId === "allow_always";
+      return {
+        behavior: "allow",
+        updatedInput,
+        toolUseID,
+        ...(always && permission.suggestions ? { updatedPermissions: permission.suggestions } : {}),
+        decisionClassification: always ? "user_permanent" : "user_temporary",
+      };
+    }
+    return {
+      behavior: "deny",
+      message: "Denied by the user",
+      toolUseID,
+      decisionClassification: "user_reject",
+    };
+  }
+
+  private async elicit(
+    request: import("@anthropic-ai/claude-agent-sdk").ElicitationRequest,
+    _signal: AbortSignal,
+  ): Promise<import("@anthropic-ai/claude-agent-sdk").ElicitationResult> {
+    const title = request.title ?? request.message;
+    const response = await this.ask({
+      kind: "input",
+      title,
+      summary: request.description ?? request.message,
+      detail: request,
+      ...(request.requestedSchema ? { inputSchema: request.requestedSchema } : {}),
+      options: [{ id: "deny", label: "Decline", tone: "deny" }],
+    });
+    if (response.type === "values") return { action: "accept", content: response.values as never };
+    if (response.type === "text") return { action: "accept", content: { text: response.text } };
+    return { action: "decline" };
+  }
 
   private async ensure(): Promise<Query> {
     if (this.query) return this.query;
@@ -316,19 +433,40 @@ export class ClaudeCodeSession implements AgentSession {
     } as SDKUserMessage;
     const interrupt = () => void q.interrupt().catch(() => undefined);
     signal.addEventListener("abort", interrupt);
+    const local: AgentEvent[] = [];
+    let wake: (() => void) | undefined;
+    let notified = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const push = (event: AgentEvent) => {
+      local.push(event);
+      wake?.();
+    };
+    const asks = new Set<(response: AgentInteractionResponse) => void>();
+    this.active = { push, asks };
     this.pending = true;
     this.input?.push(message);
     if (signal.aborted) interrupt();
+    let nextSdk: Promise<IteratorResult<SDKMessage, void>> | undefined;
     try {
       for (;;) {
-        let next: IteratorResult<SDKMessage, void>;
-        try {
-          next = await q.next();
-        } catch (e) {
-          this.drop();
-          yield { type: "finish", reason: "error", error: (e as Error).message };
-          return;
+        if (local.length > 0) {
+          yield local.shift() as AgentEvent;
+          continue;
         }
+        nextSdk ??= q.next();
+        const raced = await Promise.race([
+          nextSdk.then((next) => ({ kind: "sdk" as const, next })),
+          notified.then(() => ({ kind: "local" as const })),
+        ]);
+        if (raced.kind === "local") {
+          notified = new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          continue;
+        }
+        nextSdk = undefined;
+        const next = raced.next;
         if (next.done) {
           this.drop();
           yield { type: "finish", reason: "error", error: "claude code exited" };
@@ -363,8 +501,15 @@ export class ClaudeCodeSession implements AgentSession {
         if (m.type === "system" && m.subtype === "compact_boundary") compacted = true;
         yield* mapMessage(m, state, () => signal.aborted);
       }
+    } catch (e) {
+      this.drop();
+      yield { type: "finish", reason: "error", error: (e as Error).message };
     } finally {
       signal.removeEventListener("abort", interrupt);
+      if (this.active?.asks === asks) this.active = undefined;
+      for (const respond of asks) respond({ type: "option", optionId: "deny" });
+      asks.clear();
+      this.gatedInputs.clear();
       this.armIdle();
     }
   }

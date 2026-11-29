@@ -60,6 +60,60 @@ test("open: new session, cache-stable options", async () => {
   expect(o.env.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe("5m");
 });
 
+test("canUseTool becomes a structured interaction and returns the real permission result", async () => {
+  let decision: Promise<unknown> | undefined;
+  const { deps, calls } = fakeSdk(async function* () {
+    const callback = calls[0]?.options.canUseTool as (
+      name: string,
+      input: Record<string, unknown>,
+      options: Record<string, unknown>,
+    ) => Promise<unknown>;
+    decision = callback(
+      "Bash",
+      { command: "ls" },
+      {
+        signal: new AbortController().signal,
+        toolUseID: "tu1",
+        title: "Claude wants to run ls",
+        suggestions: [
+          { type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "session" },
+        ],
+      },
+    );
+    const outcome = (await decision) as { behavior: string; updatedInput?: unknown };
+    yield* text("m1", `${outcome.behavior}:${(outcome.updatedInput as { command?: string }).command}`);
+    yield result();
+  });
+  h = fakeCtx({}, deps);
+  const s = await open(h);
+  const it = s.prompt(input("hi"), ac())[Symbol.asyncIterator]();
+  const first = await it.next();
+  expect(first.value).toMatchObject({
+    type: "interaction",
+    request: {
+      kind: "permission",
+      title: "Claude wants to run ls",
+      callId: "tu1",
+      detail: { toolName: "Bash", input: { command: "ls" } },
+    },
+  });
+  if (first.value.type !== "interaction") throw new Error("expected an interaction");
+  await first.value.respond({ type: "option", optionId: "allow_always" });
+  const events: AgentEvent[] = [];
+  for (;;) {
+    const next = await it.next();
+    if (next.done) break;
+    events.push(next.value);
+  }
+  await expect(decision).resolves.toMatchObject({
+    behavior: "allow",
+    updatedInput: { command: "ls" },
+    toolUseID: "tu1",
+    decisionClassification: "user_permanent",
+  });
+  expect(events.some((e) => e.type === "text-delta" && e.text === "allow:ls")).toBe(true);
+});
+
 test("one Query serves every turn of a session", async () => {
   const { deps, calls } = fakeSdk(pong);
   h = fakeCtx({}, deps);
