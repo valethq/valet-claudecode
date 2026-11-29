@@ -148,13 +148,40 @@ export class ClaudeCodeSession implements AgentSession {
         strictMcpConfig: flags.strictMcpConfig,
         ...(settings && { settings }),
         // onFailure "block": a gate that throws or times out must stop the call (the default lets it run)
-        hooks: { PreToolUse: [{ hooks: [this.preToolUse], onFailure: "block" }] },
+        hooks: {
+          PreToolUse: [{ hooks: [this.preToolUse], onFailure: "block" }],
+          PermissionRequest: [{ hooks: [this.permissionRequest], onFailure: "block" }],
+        },
         env: claudeEnv(cfg),
         ...(cfg.pathToClaudeCodeExecutable && { pathToClaudeCodeExecutable: cfg.pathToClaudeCodeExecutable }),
         stderr: (line) => log.debug("claude stderr", { line: line.trimEnd() }),
       },
     };
   }
+
+  /** Answers Claude's permission hook through the same structured interaction as `canUseTool`. */
+  private readonly permissionRequest: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PermissionRequest" || input.tool_name.startsWith(VALET_TOOL_PREFIX))
+      return {};
+    if (
+      typeof input.tool_input !== "object" ||
+      input.tool_input === null ||
+      Array.isArray(input.tool_input)
+    ) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PermissionRequest",
+          decision: { behavior: "deny", message: "the tool input was not an object" },
+        },
+      };
+    }
+    const decision = await this.decidePermission({
+      toolName: input.tool_name,
+      input: input.tool_input as Record<string, unknown>,
+      suggestions: input.permission_suggestions,
+    });
+    return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision } };
+  };
 
   /** Runs valet's `tool.call` gate before each built-in tool. Valet's own MCP tools are gated in ToolSurface.call. */
   private readonly preToolUse: HookCallback = async (input) => {
@@ -205,27 +232,22 @@ export class ClaudeCodeSession implements AgentSession {
     });
   }
 
-  private async canUseTool(
-    toolName: string,
-    input: Record<string, unknown>,
-    permission: {
-      signal: AbortSignal;
-      suggestions?: import("@anthropic-ai/claude-agent-sdk").PermissionUpdate[];
-      blockedPath?: string;
-      mcpServer?: { name: string; source: string };
-      decisionReason?: string;
-      title?: string;
-      displayName?: string;
-      description?: string;
-      defaultToNo?: boolean;
-      suppressAlwaysAllowRule?: boolean;
-      toolUseID: string;
-      agentID?: string;
-    },
-  ): Promise<import("@anthropic-ai/claude-agent-sdk").PermissionResult> {
-    const toolUseID = permission.toolUseID;
-    const updatedInput = (this.gatedInputs.get(toolUseID) ?? input) as Record<string, unknown>;
-    const title = permission.title ?? permission.displayName ?? `Use ${toolName}`;
+  private async decidePermission(permission: {
+    toolName: string;
+    input: Record<string, unknown>;
+    toolUseID?: string;
+    suggestions?: import("@anthropic-ai/claude-agent-sdk").PermissionUpdate[];
+    blockedPath?: string;
+    mcpServer?: { name: string; source: string };
+    decisionReason?: string;
+    title?: string;
+    displayName?: string;
+    description?: string;
+    defaultToNo?: boolean;
+    suppressAlwaysAllowRule?: boolean;
+    agentID?: string;
+  }): Promise<import("@anthropic-ai/claude-agent-sdk").PermissionResult> {
+    const title = permission.title ?? permission.displayName ?? `Use ${permission.toolName}`;
     const canPersist =
       permission.suggestions !== undefined &&
       permission.suggestions.length > 0 &&
@@ -234,10 +256,10 @@ export class ClaudeCodeSession implements AgentSession {
       kind: "permission",
       title,
       summary: permission.description ?? permission.decisionReason ?? title,
-      callId: toolUseID,
+      ...(permission.toolUseID ? { callId: permission.toolUseID } : {}),
       detail: {
-        toolName,
-        input: updatedInput,
+        toolName: permission.toolName,
+        input: permission.input,
         decisionReason: permission.decisionReason,
         blockedPath: permission.blockedPath,
         mcpServer: permission.mcpServer,
@@ -266,8 +288,8 @@ export class ClaudeCodeSession implements AgentSession {
       const always = response.optionId === "allow_always";
       return {
         behavior: "allow",
-        updatedInput,
-        toolUseID,
+        updatedInput: permission.input,
+        ...(permission.toolUseID ? { toolUseID: permission.toolUseID } : {}),
         ...(always && permission.suggestions ? { updatedPermissions: permission.suggestions } : {}),
         decisionClassification: always ? "user_permanent" : "user_temporary",
       };
@@ -275,9 +297,31 @@ export class ClaudeCodeSession implements AgentSession {
     return {
       behavior: "deny",
       message: "Denied by the user",
-      toolUseID,
+      ...(permission.toolUseID ? { toolUseID: permission.toolUseID } : {}),
       decisionClassification: "user_reject",
     };
+  }
+
+  private async canUseTool(
+    toolName: string,
+    input: Record<string, unknown>,
+    permission: {
+      signal: AbortSignal;
+      suggestions?: import("@anthropic-ai/claude-agent-sdk").PermissionUpdate[];
+      blockedPath?: string;
+      mcpServer?: { name: string; source: string };
+      decisionReason?: string;
+      title?: string;
+      displayName?: string;
+      description?: string;
+      defaultToNo?: boolean;
+      suppressAlwaysAllowRule?: boolean;
+      toolUseID: string;
+      agentID?: string;
+    },
+  ): Promise<import("@anthropic-ai/claude-agent-sdk").PermissionResult> {
+    const updatedInput = (this.gatedInputs.get(permission.toolUseID) ?? input) as Record<string, unknown>;
+    return this.decidePermission({ ...permission, toolName, input: updatedInput });
   }
 
   private async elicit(

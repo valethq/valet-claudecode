@@ -114,6 +114,35 @@ test("canUseTool becomes a structured interaction and returns the real permissio
   expect(events.some((e) => e.type === "text-delta" && e.text === "allow:ls")).toBe(true);
 });
 
+test("PermissionRequest hooks become structured interactions", async () => {
+  let decision: Promise<unknown> | undefined;
+  const { deps, calls } = fakeSdk(async function* () {
+    const hooks = calls[0]?.options.hooks as {
+      PermissionRequest: { hooks: ((input: Record<string, unknown>) => Promise<unknown>)[] }[];
+    };
+    decision = hooks.PermissionRequest[0]?.hooks[0]?.({
+      hook_event_name: "PermissionRequest",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+      permission_suggestions: [],
+    });
+    const outcome = (await decision) as { hookSpecificOutput: { decision: { behavior: string } } };
+    yield* text("m1", outcome.hookSpecificOutput.decision.behavior);
+    yield result();
+  });
+  h = fakeCtx({}, deps);
+  const s = await open(h);
+  const it = s.prompt(input("hi"), ac())[Symbol.asyncIterator]();
+  const first = await it.next();
+  if (first.value.type !== "interaction") throw new Error("expected an interaction");
+  expect(first.value.request).toMatchObject({ kind: "permission", title: "Use Bash" });
+  await first.value.respond({ type: "option", optionId: "allow" });
+  for (;;) if ((await it.next()).done) break;
+  await expect(decision).resolves.toMatchObject({
+    hookSpecificOutput: { decision: { behavior: "allow", updatedInput: { command: "ls" } } },
+  });
+});
+
 test("one Query serves every turn of a session", async () => {
   const { deps, calls } = fakeSdk(pong);
   h = fakeCtx({}, deps);
