@@ -22,6 +22,7 @@ import type { ClaudeCodeConfig, Effort, PermissionMode } from "./config";
 import { mapMessage, mapResult, newTurnState } from "./events";
 import { asEffort } from "./models";
 import type { SdkDeps } from "./sdk";
+import { answerOf, ASK_USER_QUESTION, questionsOf } from "./questions";
 import { leakedTools } from "./tools";
 
 /** Tool names of valet's MCP server ("valet", see provider.ts) as Claude Code reports them. */
@@ -161,7 +162,12 @@ export class ClaudeCodeSession implements AgentSession {
 
   /** Answers Claude's permission hook through the same structured interaction as `canUseTool`. */
   private readonly permissionRequest: HookCallback = async (input) => {
-    if (input.hook_event_name !== "PermissionRequest" || input.tool_name.startsWith(VALET_TOOL_PREFIX))
+    if (
+      input.hook_event_name !== "PermissionRequest" ||
+      input.tool_name.startsWith(VALET_TOOL_PREFIX) ||
+      // A question is answered through the interaction bridge, not allowed or denied.
+      input.tool_name === ASK_USER_QUESTION
+    )
       return {};
     if (
       typeof input.tool_input !== "object" ||
@@ -197,6 +203,20 @@ export class ClaudeCodeSession implements AgentSession {
           permissionDecisionReason: verdict.denied,
         },
       };
+    }
+    const gated = verdict.input as Record<string, unknown>;
+    if (input.tool_name === ASK_USER_QUESTION) {
+      const answered = await this.answerQuestions(gated, input.tool_use_id);
+      if (answered !== undefined) {
+        this.gatedInputs.set(input.tool_use_id, answered);
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "allow",
+            updatedInput: answered,
+          },
+        };
+      }
     }
     if (JSON.stringify(verdict.input) === JSON.stringify(input.tool_input)) return {};
     if (typeof verdict.input !== "object" || verdict.input === null || Array.isArray(verdict.input)) {
@@ -321,7 +341,36 @@ export class ClaudeCodeSession implements AgentSession {
     },
   ): Promise<import("@anthropic-ai/claude-agent-sdk").PermissionResult> {
     const updatedInput = (this.gatedInputs.get(permission.toolUseID) ?? input) as Record<string, unknown>;
+    if (toolName === ASK_USER_QUESTION) {
+      const answered = await this.answerQuestions(updatedInput, permission.toolUseID);
+      if (answered !== undefined)
+        return { behavior: "allow", updatedInput: answered, toolUseID: permission.toolUseID };
+    }
     return this.decidePermission({ ...permission, toolName, input: updatedInput });
+  }
+
+  /**
+   * An AskUserQuestion call as one interaction per question, answered into `answers` keyed by question text.
+   * Input that already carries answers (or no questions) passes through unchanged; undefined means there is
+   * no turn to ask in and the caller falls back to the permission flow.
+   */
+  private async answerQuestions(
+    input: Record<string, unknown>,
+    callId: string,
+  ): Promise<Record<string, unknown> | undefined> {
+    if ("answers" in input) return input;
+    const requests = questionsOf(input);
+    if (requests === undefined || !this.active) return undefined;
+    const pending = requests.map((request) => ({
+      request,
+      response: this.ask({ ...request, callId }),
+    }));
+    const answers: Record<string, string> = {};
+    for (const { request, response } of pending) {
+      const answer = answerOf(await response);
+      if (answer !== undefined) answers[request.title] = answer;
+    }
+    return { ...input, answers };
   }
 
   private async elicit(

@@ -598,3 +598,123 @@ test("the provider names the Claude logo for UIs", () => {
   h = fakeCtx({}, fakeSdk(pong).deps);
   expect((h.provider as { icon?: string }).icon).toBe("claude");
 });
+
+test("AskUserQuestion becomes one question interaction per question and the answers go back in updatedInput", async () => {
+  let decision: Promise<unknown> | undefined;
+  const { deps, calls } = fakeSdk(async function* () {
+    const callback = calls[0]?.options.canUseTool as (
+      name: string,
+      input: Record<string, unknown>,
+      options: Record<string, unknown>,
+    ) => Promise<unknown>;
+    decision = callback(
+      "AskUserQuestion",
+      {
+        questions: [
+          {
+            question: "Which database?",
+            header: "Database",
+            options: [
+              { label: "Postgres", description: "Relational" },
+              { label: "SQLite", description: "Embedded" },
+            ],
+            multiSelect: false,
+          },
+          { question: "What should it be called?", header: "Name", options: [], multiSelect: false },
+        ],
+      },
+      { signal: new AbortController().signal, toolUseID: "tu9" },
+    );
+    const outcome = (await decision) as { behavior: string; updatedInput?: { answers?: unknown } };
+    yield* text("m1", JSON.stringify(outcome.updatedInput?.answers));
+    yield result();
+  });
+  h = fakeCtx({}, deps);
+  const s = await open(h);
+  const it = s.prompt(input("hi"), ac())[Symbol.asyncIterator]();
+  const first = await it.next();
+  const second = await it.next();
+  if (first.value.type !== "interaction" || second.value.type !== "interaction")
+    throw new Error("expected two interactions");
+  expect(first.value.request).toMatchObject({
+    kind: "question",
+    title: "Which database?",
+    callId: "tu9",
+    options: [
+      { id: "Postgres", label: "Postgres" },
+      { id: "SQLite", label: "SQLite" },
+    ],
+  });
+  expect(second.value.request).toMatchObject({ kind: "question", title: "What should it be called?" });
+  await second.value.respond({ type: "text", text: "vault" });
+  await first.value.respond({ type: "option", optionId: "Postgres" });
+  for (;;) if ((await it.next()).done) break;
+  await expect(decision).resolves.toMatchObject({
+    behavior: "allow",
+    updatedInput: { answers: { "Which database?": "Postgres", "What should it be called?": "vault" } },
+  });
+});
+
+test("the PreToolUse hook answers AskUserQuestion in every permission mode", async () => {
+  let decision: Promise<unknown> | undefined;
+  const { deps, calls } = fakeSdk(async function* () {
+    const hooks = calls[0]?.options.hooks as {
+      PreToolUse: { hooks: ((input: Record<string, unknown>) => Promise<unknown>)[] }[];
+    };
+    decision = hooks.PreToolUse[0]?.hooks[0]?.({
+      hook_event_name: "PreToolUse",
+      tool_name: "AskUserQuestion",
+      tool_input: {
+        questions: [
+          {
+            question: "Which runner?",
+            header: "Runner",
+            options: [
+              { label: "arm64", description: "" },
+              { label: "x64", description: "" },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+      tool_use_id: "tu7",
+    });
+    yield* text("m1", "done");
+    yield result();
+  });
+  h = fakeCtx({}, deps);
+  const s = await open(h);
+  const it = s.prompt(input("hi"), ac())[Symbol.asyncIterator]();
+  const first = await it.next();
+  if (first.value.type !== "interaction") throw new Error("expected an interaction");
+  expect(first.value.request).toMatchObject({ kind: "question", title: "Which runner?" });
+  await first.value.respond({ type: "option", optionId: "arm64" });
+  for (;;) if ((await it.next()).done) break;
+  await expect(decision).resolves.toMatchObject({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      updatedInput: { answers: { "Which runner?": "arm64" } },
+    },
+  });
+});
+
+test("the PermissionRequest hook leaves AskUserQuestion to the interaction bridge", async () => {
+  let outcome: unknown;
+  const { deps, calls } = fakeSdk(async function* () {
+    const hooks = calls[0]?.options.hooks as {
+      PermissionRequest: { hooks: ((input: Record<string, unknown>) => Promise<unknown>)[] }[];
+    };
+    outcome = await hooks.PermissionRequest[0]?.hooks[0]?.({
+      hook_event_name: "PermissionRequest",
+      tool_name: "AskUserQuestion",
+      tool_input: { questions: [] },
+    });
+    yield* text("m1", "done");
+    yield result();
+  });
+  h = fakeCtx({}, deps);
+  const s = await open(h);
+  await collect(s.prompt(input("hi"), ac()));
+  expect(outcome).toEqual({});
+});
