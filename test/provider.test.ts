@@ -340,6 +340,28 @@ test("idle child closes and the next prompt resumes the same session", async () 
   expect(calls[1]?.options.resume).toBe(s.resumeId);
 });
 
+test("an idle child whose session disappears gets the rebuilt history", async () => {
+  const sessions = new Set<string>();
+  const { deps, calls } = fakeSdk(pong, sessions);
+  h = fakeCtx({ idleCloseMs: 20 }, deps);
+  const s = await open(h);
+  await collect(s.prompt(input("one"), ac()));
+  await Bun.sleep(80);
+  expect(calls[0]?.closed).toBe(true);
+  sessions.delete(s.resumeId);
+  await collect(
+    s.prompt(
+      {
+        ...input("missing turns only"),
+        reseed: async () => input("full history and next prompt").content,
+      },
+      ac(),
+    ),
+  );
+  expect(calls[1]?.options.resume).toBeUndefined();
+  expect(calls[1]?.prompts).toEqual(["full history and next prompt"]);
+});
+
 test("child exiting mid-turn fails the turn, then restarts on next use", async () => {
   let first = true;
   const { deps, calls } = fakeSdk(async function* () {

@@ -80,6 +80,7 @@ export class ClaudeCodeSession implements AgentSession {
   private query?: Query;
   private input?: InputQueue;
   private pending = false;
+  private freshThread = false;
   private model: string;
   private effort?: Effort;
   private fast?: boolean;
@@ -395,6 +396,7 @@ export class ClaudeCodeSession implements AgentSession {
     if (this.query) return this.query;
     const input = new InputQueue();
     const params = await this.options(input);
+    this.freshThread ||= params.options.resume === undefined;
     this.input = input;
     this.query = this.init.deps.query(params);
     return this.query;
@@ -483,7 +485,7 @@ export class ClaudeCodeSession implements AgentSession {
   }
 
   async *prompt(
-    input: { content: ModelContent[]; preamble?: string },
+    input: Parameters<AgentSession["prompt"]>[0],
     signal: AbortSignal,
   ): AsyncIterable<AgentEvent> {
     // The preamble arrives with a session's first prompt, before its child starts, so it lands in the system prompt.
@@ -496,7 +498,7 @@ export class ClaudeCodeSession implements AgentSession {
       yield { type: "finish", reason: "error", error: (e as Error).message };
       return;
     }
-    yield* this.turn(content, signal);
+    yield* this.turn(content, signal, input);
   }
 
   /** `/compact` runs as a turn; Claude Code reports the compaction in that turn's stream. */
@@ -505,13 +507,18 @@ export class ClaudeCodeSession implements AgentSession {
     return this.turn([{ type: "text", text }], signal);
   }
 
-  private async *turn(content: Block[], signal: AbortSignal): AsyncIterable<AgentEvent> {
+  private async *turn(
+    content: Block[],
+    signal: AbortSignal,
+    prompt?: Parameters<AgentSession["prompt"]>[0],
+  ): AsyncIterable<AgentEvent> {
     clearTimeout(this.idle);
     let q: Query;
     try {
       q = await this.ensure();
       await this.settle(q);
       q = await this.ensure();
+      if (this.freshThread && prompt?.reseed) content = await this.blocks(await prompt.reseed());
     } catch (e) {
       this.drop();
       yield { type: "finish", reason: "error", error: (e as Error).message };
@@ -539,6 +546,7 @@ export class ClaudeCodeSession implements AgentSession {
     this.active = { push, asks };
     this.pending = true;
     this.input?.push(message);
+    if (prompt) this.freshThread = false;
     if (signal.aborted) interrupt();
     let nextSdk: Promise<IteratorResult<SDKMessage, void>> | undefined;
     try {
