@@ -4,6 +4,7 @@ import type { ClaudeCodeConfig } from "./config";
 import { modelLister } from "./models";
 import { realSdk, type SdkDeps } from "./sdk";
 import { ClaudeCodeSession } from "./session";
+import { sessionDirectory } from "./session-project";
 import {
   disableClaudeAiConnectors,
   hideBuiltinTools,
@@ -25,17 +26,27 @@ export function createProvider(
     version: ctx.plugin.version,
     readBlob: (blobId) => Bun.file(ctx.store.blobs.path(blobId)).bytes(),
   });
-  const provider: AgentProvider = {
+  const provider: AgentProvider & { supportsRunnerWorktree: true } = {
+    supportsRunnerWorktree: true,
     kind: "agent",
     id: PROVIDER_KEY,
     label: "Claude Code",
     icon: "claude",
+    nativeSkillSources() {
+      const config = ctx.config;
+      const available =
+        !hideBuiltinTools(ctx) &&
+        !config?.denyTools?.includes("Skill") &&
+        (config?.tools === undefined || config.tools.includes("Skill"));
+      return {
+        user: available && (config?.settingSources?.includes("user") ?? false),
+        workspace: available && (config?.settingSources?.includes("project") ?? false),
+      };
+    },
     listModels: modelLister(() => ctx.config),
     utility: createUtility(ctx, deps),
     async open(opts): Promise<AgentSession> {
-      const session = ctx.store.sessions.get(opts.sessionId);
-      const project = session && ctx.store.projects.get(session.projectId);
-      const cwd = project?.workspaceDir ?? opts.cwd;
+      const cwd = sessionDirectory(ctx, opts.sessionId, opts.cwd);
       const known = opts.resumeId
         ? await deps.getSessionInfo(opts.resumeId, { dir: cwd }).catch(() => undefined)
         : undefined;
@@ -53,6 +64,7 @@ export function createProvider(
         mcpServers: [mcp],
         tools: opts.tools,
         reseeded: opts.resumeId !== undefined && id !== opts.resumeId,
+        existing: known !== undefined,
         preamble: {
           get: () => ctx.storage.kv.get<string>(`preamble:${id}`),
           set: (text) => ctx.storage.kv.set(`preamble:${id}`, text),

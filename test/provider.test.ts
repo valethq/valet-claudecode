@@ -344,8 +344,30 @@ test("an idle child whose session disappears gets the rebuilt history", async ()
   const sessions = new Set<string>();
   const { deps, calls } = fakeSdk(pong, sessions);
   h = fakeCtx({ idleCloseMs: 20 }, deps);
+  const checkout = "C:/valet/project/imported-worktree";
+  Object.assign(h.ctx.store.sessions, { get: () => ({ id: "s1", projectId: "p1", settings: {} }) });
+  Object.assign(h.ctx.store.projects, { get: () => ({ settings: { sessionWorkspaces: {} } }) });
+  Object.assign(h.ctx, {
+    scopes: {
+      get: (name: string) => {
+        expect(name).toBe("session-workspace");
+        return { directory: () => checkout };
+      },
+    },
+  });
   const s = await open(h);
-  await collect(s.prompt(input("one"), ac()));
+  const first = await collect(
+    s.prompt(
+      {
+        ...input("one"),
+        reseed: async () => {
+          throw new Error("The first turn already has its prompt content");
+        },
+      },
+      ac(),
+    ),
+  );
+  expect(first.at(-1)).toEqual({ type: "finish", reason: "stop" });
   await Bun.sleep(80);
   expect(calls[0]?.closed).toBe(true);
   sessions.delete(s.resumeId);
@@ -359,6 +381,7 @@ test("an idle child whose session disappears gets the rebuilt history", async ()
     ),
   );
   expect(calls[1]?.options.resume).toBeUndefined();
+  expect(calls.map((call) => call.options.cwd)).toEqual([checkout, checkout]);
   expect(calls[1]?.prompts).toEqual(["full history and next prompt"]);
 });
 

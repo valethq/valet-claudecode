@@ -39,6 +39,7 @@ export interface SessionInit {
   mcpServers: McpServerEntry[];
   tools: ToolSurface;
   reseeded: boolean;
+  existing: boolean;
   /** valet's persona preamble for this session, kept so every child launch appends the same system prompt. */
   preamble: { get(): string | undefined; set(text: string): void };
   cfg(): ClaudeCodeConfig;
@@ -77,6 +78,7 @@ export function mcpServerConfig(
 
 export class ClaudeCodeSession implements AgentSession {
   readonly reseeded: boolean;
+  private used: boolean;
   private query?: Query;
   private input?: InputQueue;
   private pending = false;
@@ -96,6 +98,7 @@ export class ClaudeCodeSession implements AgentSession {
 
   constructor(private init: SessionInit) {
     this.reseeded = init.reseeded;
+    this.used = init.existing;
     this.model = init.model;
     this.effort = asEffort(init.effort);
     this.fast = init.fast;
@@ -396,7 +399,7 @@ export class ClaudeCodeSession implements AgentSession {
     if (this.query) return this.query;
     const input = new InputQueue();
     const params = await this.options(input);
-    this.freshThread ||= params.options.resume === undefined;
+    this.freshThread ||= this.used && params.options.resume === undefined;
     this.input = input;
     this.query = this.init.deps.query(params);
     return this.query;
@@ -546,6 +549,7 @@ export class ClaudeCodeSession implements AgentSession {
     this.active = { push, asks };
     this.pending = true;
     this.input?.push(message);
+    this.used = true;
     if (prompt) this.freshThread = false;
     if (signal.aborted) interrupt();
     let nextSdk: Promise<IteratorResult<SDKMessage, void>> | undefined;
