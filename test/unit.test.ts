@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { cacheStats, claudeEnv, contextTokens } from "../src/cache";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mapMessage, newTurnState } from "../src/events";
 import { DEFAULT_MODELS } from "../src/config";
 import { modelLister, toModelInfo } from "../src/models";
+import { realSdk } from "../src/sdk";
 import { mcpServerConfig } from "../src/session";
 import { leakedTools } from "../src/tools";
 
@@ -222,4 +223,33 @@ test("interrupted tool results map to cancelled when the turn was aborted", () =
 test("modelLister uses config.models over the built-in list", async () => {
   expect((await modelLister(() => ({ models: [{ id: "a", name: "A" }] }))()).map((m) => m.id)).toEqual(["a"]);
   expect((await modelLister(() => undefined)()).map((m) => m.id)).toEqual(DEFAULT_MODELS.map((m) => m.id));
+});
+
+test("the SDK finds a session only in the selected Claude Code home", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "valet-claude-lookup-"));
+  const cwd = join(dir, "workspace");
+  const home = join(dir, "managed-home");
+  const otherHome = join(dir, "other-home");
+  const project = join(home, "projects", cwd.replace(/[^a-zA-Z0-9-]/g, "-"));
+  const id = "b5f650ea-24c1-46d0-b938-be2b895ff640";
+  try {
+    mkdirSync(cwd);
+    mkdirSync(otherHome);
+    mkdirSync(project, { recursive: true });
+    writeFileSync(
+      join(project, `${id}.jsonl`),
+      `${JSON.stringify({
+        type: "user",
+        sessionId: id,
+        uuid: "b5f650ea-24c1-46d0-b938-be2b895ff641",
+        cwd,
+        timestamp: "2026-12-01T00:00:00.000Z",
+        message: { role: "user", content: "hello" },
+      })}\n`,
+    );
+    expect(await realSdk.sessionExists(id, cwd, home)).toBe(true);
+    expect(await realSdk.sessionExists(id, cwd, otherHome)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -55,7 +55,7 @@ export function fakeSdk(
 ) {
   const calls: FakeCall[] = [];
   const deps: SdkDeps = {
-    getSessionInfo: (async (id: string) => (sessions.has(id) ? { sessionId: id } : undefined)) as never,
+    sessionExists: async (id) => sessions.has(id),
     query: (({
       prompt,
       options,

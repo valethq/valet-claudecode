@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import type { PluginContext, UtilityModel } from "@valethq/sdk";
-import { claudeEnv } from "./cache";
+import { claudeRuntime } from "./cache";
 import type { ClaudeCodeConfig } from "./config";
 import type { SdkDeps } from "./sdk";
 import { utilityModel } from "./settings";
@@ -14,6 +14,7 @@ export function createUtility(ctx: PluginContext<ClaudeCodeConfig>, deps: SdkDep
       if (!picked) throw new Error("no utility model is configured");
       const { model, effort } = picked;
       const cfg = ctx.config ?? {};
+      const { env } = claudeRuntime(ctx, cfg);
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       if (signal.aborted) abort();
@@ -31,7 +32,7 @@ export function createUtility(ctx: PluginContext<ClaudeCodeConfig>, deps: SdkDep
           settingSources: [],
           persistSession: false,
           abortController,
-          env: claudeEnv(cfg),
+          env,
           ...(cfg.pathToClaudeCodeExecutable && {
             pathToClaudeCodeExecutable: cfg.pathToClaudeCodeExecutable,
           }),

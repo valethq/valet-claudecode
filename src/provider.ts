@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type AgentProvider, type AgentSession, type PluginContext, toolEndpoint } from "@valethq/sdk";
+import { claudeRuntime } from "./cache";
 import type { ClaudeCodeConfig } from "./config";
 import { modelLister } from "./models";
 import { realSdk, type SdkDeps } from "./sdk";
@@ -19,6 +20,8 @@ export function createProvider(
   ctx: PluginContext<ClaudeCodeConfig>,
   deps: SdkDeps = realSdk,
 ): { provider: AgentProvider; dispose(): Promise<void> } {
+  const cfg = () => ctx.config ?? {};
+  const runtime = (config: ClaudeCodeConfig) => claudeRuntime(ctx, config);
   const sessions = new Set<ClaudeCodeSession>();
   const tools = toolEndpoint(ctx.http, {
     serverName: "valet",
@@ -37,7 +40,7 @@ export function createProvider(
       const project = session && ctx.store.projects.get(session.projectId);
       const cwd = project?.workspaceDir ?? opts.cwd;
       const known = opts.resumeId
-        ? await deps.getSessionInfo(opts.resumeId, { dir: cwd }).catch(() => undefined)
+        ? await deps.sessionExists(opts.resumeId, cwd, runtime(cfg()).home).catch(() => undefined)
         : undefined;
       if (opts.resumeId && !known)
         ctx.log.warn("claude code session not found, reseeding", { resumeId: opts.resumeId });
@@ -57,7 +60,8 @@ export function createProvider(
           get: () => ctx.storage.kv.get<string>(`preamble:${id}`),
           set: (text) => ctx.storage.kv.set(`preamble:${id}`, text),
         },
-        cfg: () => ctx.config ?? {},
+        cfg,
+        runtime,
         flags: () => ({
           hideBuiltinTools: hideBuiltinTools(ctx),
           disableClaudeAiConnectors: disableClaudeAiConnectors(ctx),

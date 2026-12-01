@@ -53,6 +53,8 @@ Settings are this plugin's config (valet-core 12.1): the UI edits them through c
 
 | Key                                        | Meaning                                                                                                                                                                                                                                   |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useValetHome`                             | Default `false`. Set `CLAUDE_CONFIG_DIR` to `<valetHome>/data/valet-claudecode/home` for Valet’s Claude Code processes.                                                                                                                   |
+| `reuseExistingConfig`                      | Default `false`. With `useValetHome`, copy the existing `settings.json` if the managed home has no copy.                                                                                                                                  |
 | `permissionMode`                           | `default` / `acceptEdits` (default) / `plan` / `bypassPermissions`.                                                                                                                                                                       |
 | `denyTools`                                | Hard-denied tools (`disallowedTools`), e.g. `["Bash"]` to steer to valet's tools over MCP. A child that still lists one is closed (see Tool gating).                                                                                      |
 | `hideBuiltinTools`                         | Default `false`. `true` removes every built-in tool so only valet's MCP tools are offered.                                                                                                                                                |
@@ -71,6 +73,8 @@ Settings are this plugin's config (valet-core 12.1): the UI edits them through c
 | `models`                                   | Override the model list (`id`, `name?`, `contextWindow?`, `maxOutputTokens?`, `efforts?`, `fast?`). The built-in list has every Claude 5 effort, and fast mode on Opus 5.5 and Fable 5.2.                                                 |
 
 Config is read when a session's child (re)starts, so changes apply to the next start rather than needing a valet restart.
+
+Enable **Use Valet's Claude Code home** in Runtime to keep new Valet conversations in their own history. Existing provider transcripts stay in their original home, so a Valet conversation from before the switch may start a fresh provider session. Set up authentication in the managed home if needed. **Reuse existing Claude Code settings.json** copies the file from the original `CLAUDE_CONFIG_DIR` (or `~/.claude`). After the copy, you can edit either file independently. Turning off reuse leaves the copy in place. Reuse enables the `user` settings source for conversation sessions. Utility and usage queries keep their settings sources empty. `loadSettingsEnv` reads the active home, including for utility and usage queries. Changes apply when a Claude Code child starts.
 
 ## Tests
 

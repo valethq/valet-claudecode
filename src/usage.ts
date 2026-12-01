@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import type { PluginContext, Display, SettingsTone } from "@valethq/sdk";
-import { claudeEnv } from "./cache";
+import { claudeRuntime } from "./cache";
 import type { ClaudeCodeConfig } from "./config";
 import { untilReset } from "./events";
 import type { SdkDeps } from "./sdk";
@@ -218,7 +218,7 @@ export function createUsage(
         tools: [],
         settingSources: [],
         persistSession: false,
-        env: claudeEnv(cfg),
+        env: claudeRuntime(ctx, cfg).env,
         ...(cfg.pathToClaudeCodeExecutable && { pathToClaudeCodeExecutable: cfg.pathToClaudeCodeExecutable }),
         stderr: (line) => ctx.log.debug("claude usage stderr", { line: line.trimEnd() }),
       },

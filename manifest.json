@@ -286,6 +286,31 @@
             "label": "Runtime",
             "items": [
               {
+                "id": "useValetHome",
+                "label": "Use Valet's Claude Code home",
+                "summary": "Keep new Valet conversations out of your regular Claude Code history.",
+                "details": "Stores Claude Code state under this plugin's Valet data directory. Existing conversations stay in their original home. Set up authentication in the new home if needed.",
+                "input": {
+                  "type": "bool",
+                  "default": false
+                },
+                "apply": "restart"
+              },
+              {
+                "id": "reuseExistingConfig",
+                "label": "Reuse existing Claude Code settings.json",
+                "summary": "Copy settings.json into Valet's home if it has no copy yet.",
+                "details": "Valet keeps its own copy. Turning this off leaves the copied file in place. Enabling this also loads user settings for Valet conversations.",
+                "input": {
+                  "type": "bool",
+                  "default": false
+                },
+                "when": {
+                  "eq": ["useValetHome", true]
+                },
+                "apply": "restart"
+              },
+              {
                 "id": "settingSources",
                 "label": "Settings files to load",
                 "summary": "Claude Code settings files (and CLAUDE.md) to load. None by default: valet supplies the persona.",

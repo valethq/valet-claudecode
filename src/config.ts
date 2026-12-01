@@ -36,6 +36,10 @@ export interface ModelConfig {
 }
 
 export interface ClaudeCodeConfig {
+  /** Store provider sessions and settings under Valet’s plugin data directory. */
+  useValetHome?: boolean;
+  /** Seed the managed home with the existing settings.json if missing. */
+  reuseExistingConfig?: boolean;
   permissionMode?: PermissionMode;
   /** Tools Claude Code may never use (hard deny), e.g. ["Bash"] to steer to valet's tools over MCP. */
   denyTools?: string[];

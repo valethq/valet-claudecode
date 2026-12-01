@@ -1,4 +1,6 @@
+import type { PluginContext } from "@valethq/sdk";
 import type { ClaudeCodeConfig } from "./config";
+import { prepareHome } from "./home";
 import { readSettingsEnv, userSettingsPath } from "./settingsEnv";
 
 type Env = Record<string, string | undefined>;
@@ -25,6 +27,12 @@ export function claudeEnv(
   if (cfg.subagentPromptCacheTtl && env.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL === undefined)
     env.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL = cfg.subagentPromptCacheTtl;
   return env;
+}
+
+export function claudeRuntime(ctx: PluginContext<ClaudeCodeConfig>, cfg: ClaudeCodeConfig) {
+  const home = cfg.useValetHome ? prepareHome(cfg, ctx.paths.data) : undefined;
+  const base = home ? { ...process.env, CLAUDE_CONFIG_DIR: home } : process.env;
+  return { home, env: claudeEnv(cfg, base) };
 }
 
 export interface UsageLike {

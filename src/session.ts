@@ -16,7 +16,7 @@ import type {
   ModelOptions,
   ToolSurface,
 } from "@valethq/sdk";
-import { cacheStats, claudeEnv } from "./cache";
+import { cacheStats, type claudeRuntime } from "./cache";
 import { InputQueue } from "./channel";
 import type { ClaudeCodeConfig, Effort, PermissionMode } from "./config";
 import { mapMessage, mapResult, newTurnState } from "./events";
@@ -42,6 +42,7 @@ export interface SessionInit {
   /** valet's persona preamble for this session, kept so every child launch appends the same system prompt. */
   preamble: { get(): string | undefined; set(text: string): void };
   cfg(): ClaudeCodeConfig;
+  runtime(cfg: ClaudeCodeConfig): ReturnType<typeof claudeRuntime>;
   /** Tool-scope flags, read at each child start so a settings change applies without a restart. */
   flags(): { hideBuiltinTools: boolean; disableClaudeAiConnectors: boolean; strictMcpConfig: boolean };
   mode(): PermissionMode;
@@ -110,7 +111,10 @@ export class ClaudeCodeSession implements AgentSession {
     const cfg = this.init.cfg();
     const flags = this.init.flags();
     const mode = this.init.mode();
-    const resume = !!(await deps.getSessionInfo(id, { dir: cwd }).catch(() => undefined));
+    const { home, env } = this.init.runtime(cfg);
+    const resume = await deps.sessionExists(id, cwd, home).catch(() => false);
+    const settingSources = cfg.settingSources ?? [];
+    const reuseConfig = home && cfg.reuseExistingConfig && !settingSources.includes("user");
     const mcpServers = mcpServerConfig(this.init.mcpServers, !cfg.deferValetTools);
     this.deny = cfg.denyTools;
     const tools = flags.hideBuiltinTools ? [] : cfg.tools;
@@ -130,7 +134,7 @@ export class ClaudeCodeSession implements AgentSession {
         // newer models default to omitting thinking text; "summarized" streams the reasoning summary as thinking_delta
         thinking: { type: "adaptive", display: "summarized" },
         includePartialMessages: true,
-        settingSources: cfg.settingSources ?? [],
+        settingSources: reuseConfig ? ["user", ...settingSources] : settingSources,
         permissionMode: mode,
         ...(mode === "bypassPermissions" && { allowDangerouslySkipPermissions: true }),
         ...(tools && { tools }),
@@ -154,7 +158,7 @@ export class ClaudeCodeSession implements AgentSession {
           PreToolUse: [{ hooks: [this.preToolUse], onFailure: "block" }],
           PermissionRequest: [{ hooks: [this.permissionRequest], onFailure: "block" }],
         },
-        env: claudeEnv(cfg),
+        env,
         ...(cfg.pathToClaudeCodeExecutable && { pathToClaudeCodeExecutable: cfg.pathToClaudeCodeExecutable }),
         stderr: (line) => log.debug("claude stderr", { line: line.trimEnd() }),
       },

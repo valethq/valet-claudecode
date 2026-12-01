@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentEvent } from "@valethq/sdk";
 import { fakeSdk, init, result, text } from "./fake-sdk";
 import { collect, fakeCtx, input, open } from "./helpers";
@@ -739,4 +742,47 @@ test("the PermissionRequest hook leaves AskUserQuestion to the interaction bridg
   const s = await open(h);
   await collect(s.prompt(input("hi"), ac()));
   expect(outcome).toEqual({});
+});
+
+test("the managed home is used for Claude Code launches and resume lookups", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "valet-claude-home-"));
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  const source = join(dir, "original");
+  const data = join(dir, "data");
+  const home = join(data, "home");
+  const original = '{"env":{"ANTHROPIC_BASE_URL":"https://example.test"}}';
+  try {
+    mkdirSync(source);
+    writeFileSync(join(source, "settings.json"), original);
+    process.env.CLAUDE_CONFIG_DIR = source;
+    const { deps, calls } = fakeSdk(pong);
+    const lookup = deps.sessionExists;
+    const homes: (string | undefined)[] = [];
+    deps.sessionExists = (id, cwd, configHome) => {
+      homes.push(configHome);
+      return lookup(id, cwd, configHome);
+    };
+    h = fakeCtx({ useValetHome: true, reuseExistingConfig: true, loadSettingsEnv: true }, deps);
+    Object.assign(h.ctx, { paths: { data } });
+    const first = await open(h);
+    await collect(first.prompt(input("hi"), ac()));
+    await first.close();
+    writeFileSync(join(source, "settings.json"), "{}");
+    const resumed = await open(h, { resumeId: first.resumeId });
+    await collect(resumed.prompt(input("again"), ac()));
+    expect(calls[1]?.options.resume).toBe(first.resumeId);
+    expect(calls[1]?.options.env).toMatchObject({
+      CLAUDE_CONFIG_DIR: home,
+      ANTHROPIC_BASE_URL: "https://example.test",
+    });
+    expect(calls[1]?.options.settingSources).toEqual(["user"]);
+    expect(homes).toEqual([home, home, home]);
+    expect(readFileSync(join(home, "settings.json"), "utf8")).toBe(original);
+  } finally {
+    await h?.dispose();
+    h = undefined;
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
