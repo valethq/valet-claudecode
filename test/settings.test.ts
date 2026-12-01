@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PluginContext, Setting, SettingsContribution } from "@valethq/sdk";
+import type { Display, PluginContext, Setting, SettingsContribution } from "@valethq/sdk";
 import type { ClaudeCodeConfig } from "../src/config";
 import {
   disableClaudeAiConnectors,
@@ -21,9 +21,9 @@ function ctxWith(config: ClaudeCodeConfig) {
 }
 
 const manifest = JSON.parse(readFileSync(join(import.meta.dir, "..", "manifest.json"), "utf8"));
-const settings = (manifest.settings.sections.inference.subsections as { items: Setting[] }[]).flatMap(
-  (s) => s.items,
-);
+const settings = (manifest.settings.sections.inference.subsections as { items: (Setting | Display)[] }[])
+  .flatMap((s) => s.items)
+  .filter((s) => "input" in s);
 const props = Object.fromEntries(settings.map((s) => [s.id, { default: s.input.default }]));
 
 describe("settings are config", () => {
@@ -111,6 +111,10 @@ describe("settings@2 contribution", () => {
     );
     expect(await contribution?.options?.efforts?.({ model: "nope" })).toEqual([]);
     expect((await contribution?.options?.builtinTools?.({}))?.map((o) => o.value)).toContain("Bash");
+    expect(await contribution?.views?.auth?.({})).toEqual({
+      text: "Claude Code signed in",
+      tone: "good",
+    });
     const [usage] = (await contribution?.subsections?.()) ?? [];
     expect(usage?.id).toBe("usage");
     expect(usage?.refreshMs).toBe(15_000);

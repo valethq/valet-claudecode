@@ -193,6 +193,7 @@ export function usageBlocks(s: UsageState, now = Date.now()): Display[] {
 }
 
 export interface UsageService {
+  account(): Promise<{ text: string; tone: SettingsTone }>;
   view(): Promise<Display[]>;
   refresh(force?: boolean): Promise<void>;
 }
@@ -204,6 +205,7 @@ export function createUsage(
   now = Date.now,
 ): UsageService {
   const state: UsageState = {};
+  let accountStatus: { text: string; tone: SettingsTone } | undefined;
   let failedAt: number | undefined;
   let inflight: Promise<void> | undefined;
 
@@ -228,10 +230,23 @@ export function createUsage(
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("timed out reading usage")), FETCH_TIMEOUT_MS);
       });
+      const account = Promise.race([Promise.resolve().then(() => q.accountInfo()), timeout])
+        .then((info) => {
+          if (info.apiProvider && info.apiProvider !== "firstParty")
+            accountStatus = { text: `Claude Code backend: ${info.apiProvider}`, tone: "normal" };
+          else if (info.email || info.subscriptionType || info.tokenSource)
+            accountStatus = { text: "Claude Code signed in", tone: "good" };
+          else if (info.apiKeySource) accountStatus = { text: "Claude Code using an API key", tone: "good" };
+          else accountStatus = { text: "Claude Code sign-in not detected", tone: "warning" };
+        })
+        .catch(() => {
+          accountStatus = undefined;
+        });
       const raw = await Promise.race([
         q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
         timeout,
       ]);
+      await account;
       return parseUsage(raw);
     } finally {
       clearTimeout(timer);
@@ -264,6 +279,10 @@ export function createUsage(
 
   return {
     refresh,
+    async account() {
+      await refresh();
+      return accountStatus ?? { text: "Account status unavailable", tone: "normal" };
+    },
     async view() {
       const pending = refresh();
       if (!state.snapshot && !state.error) {

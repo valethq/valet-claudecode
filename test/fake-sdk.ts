@@ -107,6 +107,9 @@ export function fakeSdk(
         async applyFlagSettings(...args: unknown[]) {
           call.methods.push({ name: "applyFlagSettings", args });
         },
+        async accountInfo() {
+          return { subscriptionType: "max" };
+        },
         async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(...args: unknown[]) {
           call.methods.push({ name: "usage", args });
           return usage();

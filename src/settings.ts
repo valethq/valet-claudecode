@@ -51,6 +51,7 @@ export function registerSettings(ctx: Ctx, deps: SdkDeps): void {
         ((await models()).find((m) => m.id === model)?.efforts ?? []).map((e) => ({ value: e })),
       builtinTools: (): Option[] => BUILTIN_TOOLS.map((t) => ({ value: t })),
     },
+    views: { auth: () => usage.account() },
     actions: { refresh: () => usage.refresh(true) },
     subsections: async () => [
       { id: "usage", label: "Plan usage", order: -1, refreshMs: 15_000, items: await usage.view() },

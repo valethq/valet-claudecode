@@ -13,6 +13,12 @@
       "inference": {
         "subsections": [
           {
+            "id": "account",
+            "label": "Account",
+            "order": -2,
+            "items": [{ "type": "badge", "from": "auth" }]
+          },
+          {
             "id": "behaviour",
             "label": "Behaviour",
             "items": [
@@ -43,52 +49,6 @@
                   "default": "acceptEdits",
                   "style": "cards"
                 }
-              },
-              {
-                "id": "utilityModel",
-                "label": "Utility model",
-                "summary": "Model and effort for small side jobs such as naming sessions. No model turns them off.",
-                "input": {
-                  "type": "group",
-                  "layout": "row",
-                  "inputs": [
-                    {
-                      "id": "model",
-                      "type": "ref",
-                      "label": "Model",
-                      "placeholder": "Off",
-                      "options": {
-                        "from": "models"
-                      }
-                    },
-                    {
-                      "id": "effort",
-                      "type": "select",
-                      "label": "Effort",
-                      "options": {
-                        "from": "efforts",
-                        "args": {
-                          "model": {
-                            "$": "utilityModel.model"
-                          }
-                        }
-                      },
-                      "when": {
-                        "set": "utilityModel.model"
-                      }
-                    }
-                  ],
-                  "default": {
-                    "model": "claude-haiku-5-5"
-                  }
-                },
-                "migrate": [
-                  {
-                    "map": {
-                      "match": "^\\s*(?<model>claude-(?:opus|sonnet|haiku|fable)(?:-\\d+)+(?=-(?:low|medium|high|xhigh|max)\\s*$|\\s*$)|.*)(?:-(?<effort>low|medium|high|xhigh|max))?\\s*$"
-                    }
-                  }
-                ]
               },
               {
                 "id": "rateLimitNoticeAt",
@@ -216,6 +176,52 @@
             "id": "models",
             "label": "Models",
             "items": [
+              {
+                "id": "utilityModel",
+                "label": "Utility model",
+                "summary": "Model and effort for small side jobs such as naming sessions. No model turns them off.",
+                "input": {
+                  "type": "group",
+                  "layout": "row",
+                  "inputs": [
+                    {
+                      "id": "model",
+                      "type": "ref",
+                      "label": "Model",
+                      "placeholder": "Off",
+                      "options": {
+                        "from": "models"
+                      }
+                    },
+                    {
+                      "id": "effort",
+                      "type": "select",
+                      "label": "Effort",
+                      "options": {
+                        "from": "efforts",
+                        "args": {
+                          "model": {
+                            "$": "utilityModel.model"
+                          }
+                        }
+                      },
+                      "when": {
+                        "set": "utilityModel.model"
+                      }
+                    }
+                  ],
+                  "default": {
+                    "model": "claude-haiku-5-5"
+                  }
+                },
+                "migrate": [
+                  {
+                    "map": {
+                      "match": "^\\s*(?<model>claude-(?:opus|sonnet|haiku|fable)(?:-\\d+)+(?=-(?:low|medium|high|xhigh|max)\\s*$|\\s*$)|.*)(?:-(?<effort>low|medium|high|xhigh|max))?\\s*$"
+                    }
+                  }
+                ]
+              },
               {
                 "id": "models",
                 "label": "Model list",
